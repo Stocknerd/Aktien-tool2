@@ -1,0 +1,19 @@
+[Unit]
+Description=Schatzsuche 4.0 Daily Market Prices Update (Tier 1 Batch)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=www-data
+WorkingDirectory=/home/ubuntu/aktien-tool2
+Environment="PYTHONUNBUFFERED=1"
+TimeoutStartSec=900
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+ExecStart=/home/ubuntu/aktien-tool2/scripts/run_data_update.sh prices --promote --min-updated-ratio 0.85 --min-price-coverage 0.90 --price-batch-size 60 --sleep 1.0 --regen-sitemap
+
+[Install]
+WantedBy=multi-user.target

@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Aktien-Screener: 4.000+ Aktien kostenlos filtern | Schatzsuche 4.0</title>
-    <meta name="description" content="Kostenloser High-Speed Aktien-Screener: Filtere über 4.000 Aktien weltweit nach KGV, Dividendenrendite, Marge & Wachstum – inkl. Dividenden-Simulator.">
+    <title>Aktien-Screener: 5.000+ Aktien kostenlos filtern | Schatzsuche 4.0</title>
+    <meta name="description" content="Kostenloser High-Speed Aktien-Screener: Filtere über 5.000 Aktien weltweit nach KGV, Dividendenrendite, Marge & Wachstum – inkl. Dividenden-Simulator.">
     <link rel="canonical" href="{{ canonical_url|default(request.base_url) }}" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     <style>
@@ -27,6 +27,7 @@
             --shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.7);
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { overflow-x: hidden; max-width: 100%; }
         body {
             background: var(--bg); color: var(--text);
             font-family: 'Inter', -apple-system, sans-serif; line-height: 1.5;
@@ -453,7 +454,7 @@
             {% if not is_embedded %}
             <h1>Aktien-<span>Screener</span></h1>
             {% endif %}
-            <p>Finde die perfekten Werte aus über 4.000 Aktien weltweit.</p>
+            <p>Finde die perfekten Werte aus über 5.000 Aktien weltweit.</p>
         </div>
         <div class="stat-chips" style="display: flex; gap: 10px;">
             <div class="stat-chip" style="background: var(--card); border: 1px solid var(--border); padding: 8px 16px; border-radius: 10px; font-size: 0.85rem; color: var(--text-secondary); backdrop-filter: blur(12px);"><strong id="totalCount" style="color: var(--accent); font-size: 1.3rem; font-weight: 800; margin-right: 6px;">{{ total_stocks if total_stocks else '–' }}</strong> Aktien</div>

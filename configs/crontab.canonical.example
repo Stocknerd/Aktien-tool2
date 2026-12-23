@@ -1,0 +1,14 @@
+# Authoritative Crontab Alternative (DO NOT run in parallel with systemd timers!)
+# Replace the old commented `#15 22 * * 1,4 ... update_csv.py` line ONLY after Frank's GO.
+
+# 1. Existing disk maintenance (TTL tightened to 24h for static/generated)
+15 3 * * * /home/ubuntu/aktien-tool2/scripts/disk_maintenance.sh --apply
+0 * * * * /home/ubuntu/aktien-tool2/scripts/disk_maintenance.sh --check-only
+
+# 2. Tier 1 Daily Prices (Mon-Fri 22:30 UTC, after US close; EU/Asia updated for same/last close)
+30 22 * * 1-5 /home/ubuntu/aktien-tool2/scripts/run_data_update.sh prices --promote --min-updated-ratio 0.85 --min-price-coverage 0.90 --price-batch-size 60 --sleep 1.0 --regen-sitemap
+
+# 3. Tier 2 Weekly Fundamentals (Sat 04:00 UTC; conservative 2 threads for 416 MB RAM host)
+0 4 * * 6 /home/ubuntu/aktien-tool2/scripts/run_data_update.sh fundamentals --promote --threads 2 --fund-batch-size 25 --sleep 2.5 --checkpoint-every 100 --min-updated-ratio 0.80 --no-div-history
+
+# NOTE: Never mix with `git pull`, `deploy.sh`, or second competing writer.

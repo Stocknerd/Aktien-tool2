@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Schatzsuche 4.0 Daily Prices Update after US Close (Mon-Fri 22:30 UTC)
+
+[Timer]
+OnCalendar=Mon..Fri 22:30:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=aktien-data-prices.service
+
+[Install]
+WantedBy=timers.target

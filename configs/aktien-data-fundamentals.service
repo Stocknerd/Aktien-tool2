@@ -1,0 +1,18 @@
+[Unit]
+Description=Schatzsuche 4.0 Weekly Fundamentals Update (Tier 2 Checkpointed)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=www-data
+WorkingDirectory=/home/ubuntu/aktien-tool2
+Environment="PYTHONUNBUFFERED=1"
+TimeoutStartSec=7200
+Nice=15
+IOSchedulingClass=idle
+ExecStart=/home/ubuntu/aktien-tool2/scripts/run_data_update.sh fundamentals --promote --threads 2 --fund-batch-size 25 --sleep 2.5 --checkpoint-every 100 --min-updated-ratio 0.80 --no-div-history
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+# Example logrotate configuration for aktien-tool2 (AP3 staging artifact; do not deploy without GO)
+/home/ubuntu/aktien-tool2/logs/*.log {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    maxsize 20M
+}

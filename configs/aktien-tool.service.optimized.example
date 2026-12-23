@@ -1,0 +1,18 @@
+# Optimized Gunicorn systemd unit example for 416 MB RAM Lightsail instance (AP3 staging artifact)
+# Reduces workers from 3 (~153 MB RSS) to 2 + --preload (shared copy-on-write DataFrame/code)
+# and caps worker lifetime via --max-requests to prevent long-term memory bloat.
+[Unit]
+Description=Gunicorn instance to serve Aktien-Analyse-Tool (Optimized 416MB Profile)
+After=network.target
+
+[Service]
+User=ubuntu
+Group=www-data
+WorkingDirectory=/home/ubuntu/aktien-tool2
+Environment="PATH=/home/ubuntu/aktien-tool2/venv/bin"
+ExecStart=/home/ubuntu/aktien-tool2/venv/bin/gunicorn --workers 2 --preload --max-requests 1000 --max-requests-jitter 100 --timeout 120 --bind 127.0.0.1:8000 app:app
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -9,6 +9,8 @@ import tasks
 import ai_logic
 from datetime import datetime
 from PIL import Image
+from src.data_pipeline.schema import normalize_dividend_yield, recompute_quality_metrics
+from src.data_pipeline.runner import _atomic_write_csv
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY') or os.environ.get('FLASK_SECRET_KEY') or 'dev-secret-key-aktien-tool'
@@ -710,6 +712,17 @@ def home():
 
     mtime = os.path.getmtime(core.CSV_FILE) if os.path.exists(core.CSV_FILE) else time.time()
     last_update_str = datetime.fromtimestamp(mtime).strftime('%d.%m.%Y %H:%M')
+    is_stale_flag = (time.time() - mtime) / 86400.0 > 1.5
+    if 'Abfragedatum' in df.columns and not df.empty:
+        try:
+            from src.health_status import _trading_days_between
+            parsed_dates = pd.to_datetime(df['Abfragedatum'], errors='coerce').dt.date.dropna().sort_values()
+            if not parsed_dates.empty:
+                eff_date = parsed_dates.iloc[len(parsed_dates) // 2]
+                last_update_str = eff_date.strftime('%d.%m.%Y')
+                is_stale_flag = _trading_days_between(eff_date, datetime.utcnow().date()) > 2
+        except Exception:
+            pass
     
     show_cta = os.environ.get("SHOW_CTA_BANNER", "false").lower() == "true"
     is_embedded = request.args.get('embed') == '1'
@@ -724,7 +737,7 @@ def home():
         available_metrics=available,
         metric_descriptions=core.METRIC_DESC,
         last_update_str=last_update_str,
-        is_stale=(time.time() - mtime) / 86400.0 > 1.5,
+        is_stale=is_stale_flag,
         show_cta=show_cta,
         is_embedded=is_embedded,
         top_stocks=top_stocks,
@@ -1009,7 +1022,7 @@ def api_screener():
         }
     
         results = []
-        for _, r in df.iterrows():
+        for r in df.to_dict('records'):
             if pd.isna(r.get('Symbol')):
                 continue
                 
@@ -1453,6 +1466,30 @@ def download_image(filename):
 
 # ─── SaaS API v1 ──────────────────────────────────────────
 
+@app.route('/api/v1/public/instrument/<ticker>', methods=['GET'])
+def api_v1_public_instrument(ticker):
+    """Optional versioned read-only contract for decoupled consumers (AP5)."""
+    from src.readonly_contract import build_public_instrument_payload
+
+    df = core.load_df()
+    clean = str(ticker or "").strip().upper()
+    row_dict = None
+    if df is not None and not df.empty:
+        sym_col = df["Symbol"].astype(str).str.strip().str.upper() if "Symbol" in df.columns else None
+        yt_col = df["valid_yahoo_ticker"].astype(str).str.strip().str.upper() if "valid_yahoo_ticker" in df.columns else None
+        mask = False
+        if yt_col is not None:
+            mask = mask | (yt_col == clean)
+        if sym_col is not None:
+            mask = mask | (sym_col == clean)
+        hits = df[mask]
+        if not hits.empty:
+            row_dict = hits.iloc[0].to_dict()
+    payload = build_public_instrument_payload(row_dict, ticker=clean)
+    status_code = 404 if payload["status"] == "not_found" else 200
+    return jsonify(payload), status_code
+
+
 @app.route('/api/v1/task/<task_id>')
 def get_task_status(task_id):
     task = saas_logic.get_task(task_id)
@@ -1779,26 +1816,31 @@ def api_add_ticker():
             "Region": info.get("country", ""),
             "Branche": info.get("industry", ""),
             "Vortagesschlusskurs": info.get("previousClose") or info.get("currentPrice"),
-            "Dividendenrendite": info.get("dividendYield"),
-            "Ausschüttungsquote": info.get("payoutRatio", 0) * 100 if info.get("payoutRatio") else None,
-            "KGV": info.get("trailingPE"),
-            "Forward PE": info.get("forwardPE"),
+            "Dividendenrendite": normalize_dividend_yield(
+                info.get("dividendYield"),
+                info.get("dividendRate") or info.get("trailingAnnualDividendRate"),
+                info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose"),
+                currency=info.get("currency"),
+            ),
+            "Ausschüttungsquote": info.get("payoutRatio"),
+            "KGV": (info.get("trailingPE") if (info.get("trailingPE") or 0) > 0 else None),
+            "Forward PE": (info.get("forwardPE") if (info.get("forwardPE") or 0) > 0 else None),
             "KBV": info.get("priceToBook"),
             "KUV": info.get("priceToSalesTrailing12Months"),
             "PEG-Ratio": info.get("pegRatio"),
             "EV/EBITDA": info.get("enterpriseToEbitda"),
-            "EBIT": info.get("ebit") or info.get("ebitda"),
-            "Bruttomarge": info.get("grossMargins", 0) * 100 if info.get("grossMargins") else None,
-            "Operative Marge": info.get("operatingMargins", 0) * 100 if info.get("operatingMargins") else None,
-            "Nettomarge": info.get("profitMargins", 0) * 100 if info.get("profitMargins") else None,
+            "EBIT": info.get("ebit"),
+            "Bruttomarge": info.get("grossMargins"),
+            "Operative Marge": info.get("operatingMargins"),
+            "Nettomarge": info.get("profitMargins"),
             "Marktkapitalisierung": info.get("marketCap"),
             "Free Cashflow": info.get("freeCashflow"),
             "Free Cashflow Yield": (info.get("freeCashflow") / info.get("marketCap")) if info.get("freeCashflow") and info.get("marketCap") else None,
             "Operativer Cashflow": info.get("operatingCashflow"),
-            "Eigenkapitalrendite": info.get("returnOnEquity", 0) * 100 if info.get("returnOnEquity") else None,
-            "Return on Assets": info.get("returnOnAssets", 0) * 100 if info.get("returnOnAssets") else None,
-            "ROIC": None,
-            "Umsatzwachstum 3J (erwartet)": info.get("revenueGrowth", 0) * 100 if info.get("revenueGrowth") else None,
+            "Eigenkapitalrendite": info.get("returnOnEquity"),
+            "Return on Assets": info.get("returnOnAssets"),
+            "ROIC": info.get("returnOnCapital"),
+            "Umsatzwachstum 3J (erwartet)": info.get("revenueGrowth"),
             "Analyst Mean Target": info.get("targetMeanPrice"),
             "Analyst High Target": info.get("targetHighPrice"),
             "Analyst Low Target": info.get("targetLowPrice"),
@@ -1806,12 +1848,16 @@ def api_add_ticker():
             "Recommendation Key": info.get("recommendationKey"),
             "Number of Analysts": info.get("numberOfAnalystOpinions"),
             "Ex-Dividenden-Datum": datetime.fromtimestamp(info.get("exDividendDate")).strftime("%Y-%m-%d") if info.get("exDividendDate") else None,
-            "Dividenden-Frequenz": info.get("dividendRate"),
+            "Dividenden-Frequenz": None,
             "Dividenden-Betrag": info.get("dividendRate") or info.get("trailingAnnualDividendRate"),
-            "Abfragedatum": datetime.now().strftime("%Y-%m-%d"),
+            "Abfragedatum": (
+                datetime.fromtimestamp(info["regularMarketTime"]).strftime("%Y-%m-%d")
+                if isinstance(info.get("regularMarketTime"), (int, float)) and info.get("regularMarketTime") > 0
+                else datetime.now().strftime("%Y-%m-%d")
+            ),
             "Datenquelle": "Yahoo Finance (Manual)",
-            "Datenqualität": 1.0,
-            "Fehlende_Kennzahlen": 0
+            "Datenqualität": None,
+            "Fehlende_Kennzahlen": None
         }
         
         # Write to ticker_resolved.csv
@@ -1843,7 +1889,8 @@ def api_add_ticker():
             
         new_stock_df = pd.DataFrame([new_row])
         df_stock = pd.concat([df_stock, new_stock_df], ignore_index=True)
-        df_stock.to_csv(core.CSV_FILE, index=False)
+        df_stock = recompute_quality_metrics(df_stock)
+        _atomic_write_csv(core.CSV_FILE if hasattr(core.CSV_FILE, 'parent') else __import__('pathlib').Path(core.CSV_FILE), df_stock)
         
         # Reset local cache
         with core._df_cache_lock:
@@ -1878,27 +1925,8 @@ def api_add_ticker():
         print(f"❌ [ERROR] in /api/add-ticker: {e}")
         return jsonify({"status": "error", "message": f"Serverfehler beim Hinzufügen der Aktie: {str(e)}"}), 500
 
-# ─── Health Endpoints (Phase 1D) ───────────────────────────
-@app.route('/health/data')
-def app_health_data():
-    import time as _time
-    status = "ok"
-    details = {}
-    try:
-        df = core.load_df()
-        mtime = os.path.getmtime(core.CSV_FILE)
-        age_h = (_time.time() - mtime) / 3600
-        details["csv_rows"] = len(df)
-        details["csv_age_hours"] = round(age_h, 1)
-        details["csv_stale"] = age_h > 48
-        if age_h > 48:
-            status = "degraded"
-    except Exception as e:
-        status = "error"
-        details["error"] = str(e)
-    logo_count = len([f for f in os.listdir(core.LOGO_DIR) if f.endswith('.png')]) if os.path.exists(core.LOGO_DIR) else 0
-    details["logos_cached"] = logo_count
-    return jsonify({"status": status, **details}), 200 if status != "error" else 500
+# Health routes (/health, /health/data, /health/internal, /health/disk) are registered
+# exclusively in ops_middleware.setup_ops() to prevent shadowed duplicate handlers.
 
 @app.route('/report-bug', methods=['POST'])
 def report_bug():

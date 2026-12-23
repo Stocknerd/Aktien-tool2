@@ -147,7 +147,12 @@ def load_df():
             return _CACHED_DF
             
         try:
-            df = pd.read_csv(CSV_FILE)
+            df = pd.read_csv(
+                CSV_FILE,
+                low_memory=False,
+                keep_default_na=False,
+                na_values=["", "None", "null", "<NA>", "N/A", "n/a"],
+            )
             # Normalize column names with encoding anomalies
             rename_map = {}
             for col in df.columns:
@@ -349,6 +354,163 @@ def _draw_watermark(draw, W, H, text="schatzsuche40.de | Kostenlose Aktienanalys
 
 # ─── Rendering Tools ──────────────────────────────────────────────────────────
 
+def crop_to_visible_alpha(img: Image.Image, alpha_threshold: int = 8) -> Image.Image:
+    """Crop transparent margins around a logo image so contain-scaling fills cleanly."""
+    rgba = img.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    mask = alpha.point(lambda a: 255 if a > alpha_threshold else 0)
+    bbox = mask.getbbox()
+    if bbox is None:
+        return rgba
+    return rgba.crop(bbox)
+
+
+_WINDOWS_RESERVED_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+def _sanitize_logo_filename(symbol: str) -> str:
+    """Safe filename lookup avoiding collisions or illegal Windows/POSIX characters."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(symbol or "").strip())
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "_")
+    cleaned = cleaned.lstrip(".")
+    if cleaned and cleaned.split(".")[0].upper() in _WINDOWS_RESERVED_STEMS:
+        return f"_{cleaned}"
+    return cleaned
+
+
+_LOGO_MANIFEST_CACHE: Dict[str, Any] = {"mtime": -1.0, "entries": {}}
+
+
+def get_logo_manifest_entry(symbol: str, valid_ticker: str = "") -> Optional[Dict[str, Any]]:
+    """Load optional logo audit manifest (data/logo_manifest.json) keyed by ticker."""
+    mpath = os.path.join(BASE_DIR, "data", "logo_manifest.json")
+    if not os.path.exists(mpath):
+        return None
+    try:
+        mt = os.path.getmtime(mpath)
+        if mt != _LOGO_MANIFEST_CACHE["mtime"]:
+            with open(mpath, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            _LOGO_MANIFEST_CACHE["entries"] = data if isinstance(data, dict) else {}
+            _LOGO_MANIFEST_CACHE["mtime"] = mt
+    except Exception:
+        return None
+    entries = _LOGO_MANIFEST_CACHE["entries"]
+    for cand in (valid_ticker, symbol):
+        c = str(cand or "").strip()
+        if not c:
+            continue
+        if c in entries:
+            return entries[c]
+        if c.upper() in entries:
+            return entries[c.upper()]
+    return None
+
+
+def _render_monogram_badge(company_name: str, symbol: str, max_w: int, max_h: int) -> Image.Image:
+    """Render a crisp, high-resolution neutral monogram badge when logo is missing or on RIGHTS_HOLD."""
+    size = max(48, min(max_h, max_w))
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(canvas)
+    cd.rounded_rectangle([2, 2, size - 3, size - 3], radius=max(10, size // 5), fill=(30, 41, 59, 235), outline=(148, 163, 184, 160), width=2)
+    source = (company_name or symbol or "?").strip()
+    parts = [p for p in re.split(r"[\s._-]+", source) if p and p[0].isalnum()]
+    if len(parts) >= 2:
+        initials = (parts[0][0] + parts[1][0]).upper()
+    else:
+        alnum = re.sub(r"[^A-Za-z0-9]", "", source).upper()
+        initials = (alnum[:2] or "?")
+    f_mono = _font(FONT_BLD_PATH, max(16, int(size * 0.40)), ImageFont.load_default())
+    tw = cd.textlength(initials, font=f_mono)
+    bbox = cd.textbbox((0, 0), initials, font=f_mono)
+    th = bbox[3] - bbox[1]
+    cd.text(((size - tw) / 2, (size - th) / 2 - bbox[1]), initials, fill=(226, 232, 240, 255), font=f_mono)
+    return canvas
+
+
+def load_and_fit_logo(
+    symbol: str,
+    valid_ticker: str = "",
+    company_name: str = "",
+    max_w: int = 240,
+    max_h: int = 110,
+    pad: int = 10,
+) -> Image.Image:
+    """Load verified logo with contain scaling + padding + contrast-safe backing, or neutral monogram."""
+    strict_rights = os.environ.get("RIGHTS_ENFORCEMENT_MODE", "").strip().lower() == "strict"
+    entry = get_logo_manifest_entry(symbol, valid_ticker)
+    blocked_statuses = {"RIGHTS_HOLD", "MISSING", "AMBIGUOUS", "REPLACE"}
+    logo_path = None
+    if entry is not None:
+        status = str(entry.get("status") or "").upper()
+        rights_ok = str(entry.get("rights_status") or "").upper() == "VERIFIED_BRAND_ASSET" or bool(entry.get("license_ok"))
+        if status == "OK" and (not strict_rights or rights_ok):
+            lp = entry.get("local_path") or ""
+            if lp:
+                cand_p = lp if os.path.isabs(lp) else os.path.join(BASE_DIR, lp)
+                if os.path.exists(cand_p) and os.path.getsize(cand_p) > 0:
+                    logo_path = cand_p
+        elif strict_rights or status in blocked_statuses:
+            return _render_monogram_badge(company_name, symbol or valid_ticker, max_w, max_h)
+    elif strict_rights:
+        return _render_monogram_badge(company_name, symbol or valid_ticker, max_w, max_h)
+    else:
+        # Fallback when no manifest exists yet (legacy compatibility)
+        candidates = []
+        for c in (valid_ticker, symbol):
+            if not c:
+                continue
+            candidates.append(os.path.join(LOGO_DIR, f"{c}.png"))
+            san = _sanitize_logo_filename(c)
+            if san != c:
+                candidates.append(os.path.join(LOGO_DIR, f"{san}.png"))
+        if symbol and "." in symbol:
+            candidates.append(os.path.join(LOGO_DIR, f"{symbol.split('.')[0]}.png"))
+        for cp in candidates:
+            if os.path.exists(cp) and os.path.getsize(cp) > 0:
+                logo_path = cp
+                break
+
+    if not logo_path:
+        return _render_monogram_badge(company_name, symbol or valid_ticker, max_w, max_h)
+
+    try:
+        raw = Image.open(logo_path).convert("RGBA")
+        cropped = crop_to_visible_alpha(raw)
+        inner_w = max(16, max_w - 2 * pad)
+        inner_h = max(16, max_h - 2 * pad)
+        scale = min(inner_w / max(1, cropped.width), inner_h / max(1, cropped.height))
+        lw = max(1, int(round(cropped.width * scale)))
+        lh = max(1, int(round(cropped.height * scale)))
+        resized = cropped.resize((lw, lh), Image.Resampling.LANCZOS)
+
+        # Detect if image is dark-on-transparent -> give subtle light translucent pill (no harsh white box)
+        alpha = resized.getchannel("A")
+        pixels = list(resized.getdata())
+        opaque_luma = [
+            0.299 * r + 0.587 * g + 0.114 * b
+            for (r, g, b, a) in pixels[::max(1, len(pixels) // 400)]
+            if a > 128
+        ]
+        transparent_frac = sum(1 for (_, _, _, a) in pixels[::max(1, len(pixels) // 400)] if a < 64) / max(1, len(pixels[::max(1, len(pixels) // 400)]))
+        mean_luma = (sum(opaque_luma) / len(opaque_luma)) if opaque_luma else 255.0
+
+        box_w, box_h = lw + 2 * pad, lh + 2 * pad
+        out = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+        if transparent_frac > 0.15 and mean_luma < 90:
+            od = ImageDraw.Draw(out)
+            od.rounded_rectangle([0, 0, box_w - 1, box_h - 1], radius=14, fill=(241, 245, 249, 230))
+        out.alpha_composite(resized, (pad, pad))
+        return out
+    except Exception:
+        return _render_monogram_badge(company_name, symbol or valid_ticker, max_w, max_h)
+
+
 def render_stock_card(row, selected: list, layout_mode: str = 'default',
                       watermark: str = "", bg_path: str = None, fetch_analyst: bool = True,
                       ai_verdict: str = ""):
@@ -411,34 +573,21 @@ def render_stock_card(row, selected: list, layout_mode: str = 'default',
 
     # ── 3. Logo ───────────────────────────────────────────────────
     symb   = str(row.get('Symbol') or '')
+    y_sym  = str(row.get('valid_yahoo_ticker') or symb)
     name   = get_clean_name(row)
     sector = str(row.get('Sektor') or row.get('GICS Sector') or '')
     currency = str(row.get('Währung') or row.get('W\u00e4hrung') or 'USD')
 
-    logo_path = os.path.join(LOGO_DIR, f"{symb}.png")
-    if not os.path.exists(logo_path) and '.' in symb:
-        base_symb = symb.split('.')[0]
-        logo_path = os.path.join(LOGO_DIR, f"{base_symb}.png")
-        
-    logo_h = 130
-    logo_max_w = W - 2 * PAD
-    y = 35   # Moved up from 60
-    if os.path.exists(logo_path):
-        try:
-            logo = Image.open(logo_path).convert("RGBA")
-            ratio = logo_h / logo.height
-            lw = int(logo.width * ratio)
-            if lw > logo_max_w:
-                ratio = logo_max_w / lw
-                lw = logo_max_w
-                lh = int(logo_h * ratio)
-            else:
-                lh = logo_h
-            logo = logo.resize((lw, lh), Image.Resampling.LANCZOS)
-            img.alpha_composite(logo, ((W - lw) // 2, y))
-            y += lh + 2 # Tighter padding
-        except Exception:
-            pass
+    logo_h = 128
+    logo_max_w = min(460, W - 2 * PAD)
+    y = 35
+    try:
+        logo = load_and_fit_logo(symb, valid_ticker=y_sym, company_name=name, max_w=logo_max_w, max_h=logo_h, pad=10)
+        lw, lh = logo.size
+        img.alpha_composite(logo, ((W - lw) // 2, y))
+        y += lh + 6
+    except Exception:
+        pass
 
     # ── 4. Company Name + Symbol ──────────────────────────────────
     max_nw = W - 2 * PAD
@@ -589,8 +738,10 @@ def render_stock_card(row, selected: list, layout_mode: str = 'default',
 
             row2_y = lbl_y + 36
             draw.text((BAR_X, row2_y), cur_lbl, fill=WHITE, font=f_anlbl)
-            rhs_w = int(draw.textlength(upside_lbl, font=f_anlbl))
-            draw.text((panel_x2 - rhs_w, row2_y), upside_lbl, fill=upside_col, font=f_anlbl)
+            cur_w = int(draw.textlength(cur_lbl, font=f_anlbl))
+            max_rhs_w = max(160, (panel_x2 - 24) - (BAR_X + cur_w + 20))
+            f_rhs, rhs_w = shrink_to_fit(draw, upside_lbl, f_anlbl, max_rhs_w, 16, FONT_BLD_PATH)
+            draw.text((panel_x2 - 24 - rhs_w, row2_y), upside_lbl, fill=upside_col, font=f_rhs)
 
             # Consensus badge
             rec_label, rec_color = _rating_label_color(rec_key)
@@ -751,24 +902,19 @@ def render_compare(rows: List[pd.Series], metrics: List[str] = None, watermark: 
 
     # ── 3. Company Logos ───────────────────────────────────────────
     LOGO_ZONE  = MID - PAD - 40
-    MAX_LOGO_H = 90
+    MAX_LOGO_H = 92
     for side, row in enumerate(rows):
         sym = str(row.get('Symbol', ''))
-        logo_path = os.path.join(LOGO_DIR, f"{sym}.png")
-        if os.path.exists(logo_path):
-            try:
-                logo = Image.open(logo_path).convert("RGBA")
-                ratio = MAX_LOGO_H / logo.height
-                lw, lh = int(logo.width * ratio), MAX_LOGO_H
-                if lw > LOGO_ZONE:
-                    ratio = LOGO_ZONE / lw
-                    lw, lh = LOGO_ZONE, int(lh * ratio)
-                logo = logo.resize((lw, lh), Image.Resampling.LANCZOS)
-                logo_y = 28 + (MAX_LOGO_H - lh) // 2
-                lx = PAD if side == 0 else W - PAD - lw
-                img.alpha_composite(logo, (lx, logo_y))
-            except Exception:
-                pass
+        y_sym = str(row.get('valid_yahoo_ticker') or sym)
+        cname = get_clean_name(row)
+        try:
+            logo = load_and_fit_logo(sym, valid_ticker=y_sym, company_name=cname, max_w=LOGO_ZONE, max_h=MAX_LOGO_H, pad=8)
+            lw, lh = logo.size
+            logo_y = 28 + (MAX_LOGO_H - lh) // 2
+            lx = PAD if side == 0 else W - PAD - lw
+            img.alpha_composite(logo, (lx, logo_y))
+        except Exception:
+            pass
 
     draw = ImageDraw.Draw(img)   # refresh after compositing logos
 
@@ -1035,15 +1181,24 @@ def render_compare(rows: List[pd.Series], metrics: List[str] = None, watermark: 
     # Winner / Draw label
     if score1 != score2:
         winner = sym1 if score1 > score2 else sym2
-        banner = f"⭐  SIEGER: {winner}"
+        banner = f"SIEGER: {winner}"
     else:
         banner = "UNENTSCHIEDEN"
     bw = int(draw.textlength(banner, font=f_score))
     banner_col = WIN_COL if score1 != score2 else MUTED
     draw.text((MID - bw // 2, score_y + 102), banner, fill=banner_col, font=f_score)
 
-    # Footer attribution — subtle, inside panel
-    foot = f"STAND: {datetime.today().strftime('%d.%m.%Y')}  •  DATENQUELLE: YAHOO FINANCE  •  v{__version__}"
+    # Footer attribution — uses true oldest Abfragedatum of compared stocks (never datetime.today())
+    dates = []
+    for r in rows:
+        d = str(r.get('Abfragedatum') or r.get('last_update') or '').strip()
+        if len(d) >= 10:
+            try:
+                dates.append(datetime.strptime(d[:10], "%Y-%m-%d"))
+            except ValueError:
+                pass
+    date_str = min(dates).strftime("%d.%m.%Y") if dates else "N/A"
+    foot = f"STAND: {date_str}  •  DATENQUELLE: YAHOO FINANCE  •  v{__version__}"
     if watermark:
         foot = watermark.upper() + "  •  " + foot
     tw_f = int(draw.textlength(foot, font=f_foot))

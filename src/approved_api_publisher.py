@@ -9,7 +9,10 @@ platform mutation.
 from __future__ import annotations
 
 import argparse
-import fcntl
+try:
+    import fcntl  # type: ignore
+except ImportError:
+    fcntl = None  # Windows fallback for local test execution
 import hashlib
 import json
 import os
@@ -511,10 +514,12 @@ def _operation_lock(state_dir: Path, plan: PublishPlan) -> Iterator[None]:
         flags |= os.O_NOFOLLOW
     descriptor = os.open(lock_path, flags, 0o600)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
         yield
     finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
         os.close(descriptor)
 
 
@@ -554,7 +559,8 @@ def _record_manifest_result(plan: PublishPlan, result: Mapping[str, Any]) -> Non
     lock_path = plan.manifest_path.parent / ".publisher-result.lock"
     descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
         path, data = _load_manifest(plan.manifest_path)
         publishing = data.get("publishing")
         approval = publishing.get("approval") if isinstance(publishing, dict) else None
@@ -589,7 +595,8 @@ def _record_manifest_result(plan: PublishPlan, result: Mapping[str, Any]) -> Non
         results[plan.target] = record
         write_review_manifest(path, data)
     finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
         os.close(descriptor)
 
 

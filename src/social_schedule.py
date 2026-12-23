@@ -7,7 +7,7 @@ import re
 import shlex
 import subprocess
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from src.content_strategy import recommended_weekly_schedule
 
@@ -30,9 +30,11 @@ def optimized_social_cron_lines(project_dir: str, python_path: str) -> tuple[str
     """Render the runtime cron mix directly from the performance schedule."""
 
     schedule = recommended_weekly_schedule()
-    project = shlex.quote(str(Path(project_dir)))
-    python = shlex.quote(str(Path(python_path)))
-    logs = Path(project_dir) / "logs"
+    project_posix = PurePosixPath(Path(project_dir).as_posix())
+    python_posix = PurePosixPath(Path(python_path).as_posix())
+    project = shlex.quote(str(project_posix))
+    python = shlex.quote(str(python_posix))
+    logs = project_posix / "logs"
     prefix = f"cd {project} && timeout 25m nice -n 19 ionice -c 3 {python} -m {SOCIAL_JOB_MARKER}"
 
     def line(minute: int, hour: int, days: tuple[str, ...], track: str, log_name: str) -> str:

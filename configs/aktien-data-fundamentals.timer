@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Schatzsuche 4.0 Weekly Fundamentals Update (Sat 04:00 UTC)
+
+[Timer]
+OnCalendar=Sat 04:00:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=aktien-data-fundamentals.service
+
+[Install]
+WantedBy=timers.target

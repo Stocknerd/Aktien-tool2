@@ -108,16 +108,23 @@ def setup_ops(app, csv_path):
 
     @app.route('/health/data')
     def health_data():
-        if not os.path.exists(csv_path):
-            return jsonify({"status": "error", "message": "CSV missing"}), 404
-        
-        mtime = os.path.getmtime(csv_path)
-        days_old = (time.time() - mtime) / 86400.0
-        return jsonify({
-            "status": "ok" if days_old < 2 else "stale",
-            "days_old": round(days_old, 2),
-            "last_update": datetime.fromtimestamp(mtime).isoformat()
-        }), 200 if days_old < 2 else 207
+        from src.health_status import compute_data_health
+        payload, code = compute_data_health(csv_path)
+        return jsonify(payload), code
+
+    @app.route('/health/internal')
+    def health_internal():
+        import hmac
+        expected = os.environ.get("INTERNAL_HEALTH_TOKEN", "").strip()
+        provided = (
+            request.headers.get("X-Internal-Health-Token", "").strip()
+            or request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        )
+        if not expected or not hmac.compare_digest(provided, expected):
+            return jsonify({"status": "unauthorized"}), 401
+        from src.health_status import compute_internal_health
+        payload, code = compute_internal_health(csv_path)
+        return jsonify(payload), code
 
     @app.route('/health/disk')
     def health_disk():

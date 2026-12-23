@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl  # type: ignore
+except ImportError:
+    fcntl = None  # Windows fallback for local test execution
 import hashlib
 import json
 import os
@@ -235,11 +238,12 @@ def write_review_manifest(path: str | Path, manifest: Mapping[str, Any]) -> Path
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, target)
-        directory_fd = os.open(parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        if os.name != "nt":
+            directory_fd = os.open(parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -458,10 +462,12 @@ def _approval_lock(manifest_path: str | Path):
     except OSError as exc:
         raise ApprovalError(f"cannot open approval lock: {exc}") from exc
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
         yield
     finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
         os.close(descriptor)
 
 

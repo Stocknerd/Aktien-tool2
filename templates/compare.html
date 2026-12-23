@@ -23,6 +23,11 @@
           --shadow: 0 20px 40px rgba(0, 0, 0, 0.65);
         }
 
+        html, body {
+          overflow-x: hidden;
+          max-width: 100%;
+        }
+
         body {
           background-color: var(--bg);
           background-image: 
@@ -128,6 +133,11 @@
         }
 
         {% if is_embedded %}
+        html, body {
+          overflow-x: hidden;
+          max-width: 100%;
+        }
+
         body { background: transparent !important; padding: 0 !important; }
         .glass-card { box-shadow: none !important; border: none !important; padding: 10px !important; }
         h1 { display: none; }
@@ -155,7 +165,7 @@
                 {% if not is_embedded %}
                 <h1 class="fw-bold m-0" style="background: linear-gradient(135deg, #fff 0%, #94a3b8 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Aktien-Duell ⚡</h1>
                 {% endif %}
-                <p class="text-muted small mt-1">Wähle zwei Aktien aus, um deren Kennzahlen direkt gegenüberzustellen.</p>
+                <p class="small mt-1" style="color: #cbd5e1;">Wähle zwei Aktien aus, um deren Kennzahlen direkt gegenüberzustellen.</p>
             </div>
 
             <form action="{{ url_for('generate_compare') }}" method="post" id="compareForm" data-s40-event="comparison_started">
@@ -163,7 +173,7 @@
                 
                 <div class="row g-4 align-items-center mb-4">
                     <div class="col-md-5 position-relative">
-                        <label class="form-label text-muted small text-uppercase fw-bold" style="letter-spacing:0.05em;">Aktie A</label>
+                        <label class="form-label small text-uppercase fw-bold" style="letter-spacing:0.05em; color: #94a3b8;">Aktie A</label>
                         <input type="text" id="search1" class="form-control" placeholder="Name oder Ticker..." autocomplete="off">
                         <input type="hidden" name="t1" id="t1" value="{{ vt1 }}">
                         <ul id="sugg1" class="suggestions"></ul>
@@ -174,7 +184,7 @@
                     </div>
                     
                     <div class="col-md-5 position-relative">
-                        <label class="form-label text-muted small text-uppercase fw-bold" style="letter-spacing:0.05em;">Aktie B</label>
+                        <label class="form-label small text-uppercase fw-bold" style="letter-spacing:0.05em; color: #94a3b8;">Aktie B</label>
                         <input type="text" id="search2" class="form-control" placeholder="Name oder Ticker..." autocomplete="off">
                         <input type="hidden" name="t2" id="t2" value="{{ vt2 }}">
                         <ul id="sugg2" class="suggestions"></ul>
@@ -182,7 +192,7 @@
                 </div>
 
                 <div class="mb-4">
-                    <label class="form-label text-muted small text-uppercase fw-bold" style="letter-spacing:0.05em;">Metriken-Vorlage</label>
+                    <label class="form-label small text-uppercase fw-bold" style="letter-spacing:0.05em; color: #94a3b8;">Metriken-Vorlage</label>
                     <select name="metrics_preset" class="form-select" id="presetSelect">
                         <option value="">Standard (KGV, Margen, Wachstum)</option>
                         <option value="Dividendenrendite,Ausschüttungsquote,KGV,Forward PE,KBV,Operative Marge,Eigenkapitalrendite" {% if vmetrics == 'Dividendenrendite,Ausschüttungsquote,KGV,Forward PE,KBV,Operative Marge,Eigenkapitalrendite' %}selected{% endif %}>Dividenden & Value</option>

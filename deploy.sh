@@ -51,11 +51,62 @@ for SVC in $SERVICES; do
 done
 
 echo "🌐 Nginx Konfiguration aktualisieren"
+NGINX_BACKUP_DIR="$(mktemp -d)"
+declare -a NGINX_TOUCHED=()
+
+backup_and_install_nginx_config() {
+  local name="$1"
+  local src="$2"
+  local available="/etc/nginx/sites-available/$name"
+  local enabled="/etc/nginx/sites-enabled/$name"
+  NGINX_TOUCHED+=("$name")
+  if [[ -f "$available" ]]; then
+    sudo cp -a "$available" "$NGINX_BACKUP_DIR/${name}.available"
+  fi
+  if [[ -L "$enabled" || -e "$enabled" ]]; then
+    echo "1" > "$NGINX_BACKUP_DIR/${name}.was_enabled"
+  else
+    echo "0" > "$NGINX_BACKUP_DIR/${name}.was_enabled"
+  fi
+  sudo cp "$src" "$available"
+  sudo ln -sf "$available" "$enabled"
+}
+
+restore_nginx_configs() {
+  for name in "${NGINX_TOUCHED[@]}"; do
+    local available="/etc/nginx/sites-available/$name"
+    local enabled="/etc/nginx/sites-enabled/$name"
+    if [[ -f "$NGINX_BACKUP_DIR/${name}.available" ]]; then
+      sudo cp -a "$NGINX_BACKUP_DIR/${name}.available" "$available"
+    else
+      sudo rm -f "$available"
+    fi
+    if [[ -f "$NGINX_BACKUP_DIR/${name}.was_enabled" && "$(cat "$NGINX_BACKUP_DIR/${name}.was_enabled")" == "1" ]]; then
+      sudo ln -sf "$available" "$enabled"
+    else
+      sudo rm -f "$enabled"
+    fi
+  done
+}
+
+nginx_changed=0
 if [[ -f "$PROJECT_DIR/configs/aktien-tool.nginx" ]]; then
-  sudo cp "$PROJECT_DIR/configs/aktien-tool.nginx" /etc/nginx/sites-available/aktien-tool
-  sudo ln -sf /etc/nginx/sites-available/aktien-tool /etc/nginx/sites-enabled/
-  sudo nginx -t && sudo systemctl reload nginx
+  backup_and_install_nginx_config "aktien-tool" "$PROJECT_DIR/configs/aktien-tool.nginx"
+  nginx_changed=1
 fi
+if [[ -f "$PROJECT_DIR/configs/compare.nginx" ]]; then
+  backup_and_install_nginx_config "compare" "$PROJECT_DIR/configs/compare.nginx"
+  nginx_changed=1
+fi
+if [[ "$nginx_changed" -eq 1 ]]; then
+  if ! sudo nginx -t; then
+    restore_nginx_configs
+    rm -rf "$NGINX_BACKUP_DIR"
+    exit 1
+  fi
+  sudo systemctl reload nginx
+fi
+rm -rf "$NGINX_BACKUP_DIR"
 
 echo "🛑 Redundante Services stoppen falls aktiv"
 sudo systemctl stop compare-app.service || true
