@@ -24,3 +24,4 @@ tweepy
 instagrapi
 moviepy>=2.0.0
 tenacity>=8.2.0
+httpx>=0.27.0
