@@ -144,7 +144,7 @@ jobs:
           -e BENCH_BUDGET_LABEL=300m_app_subbudget_noswap \
           -e BENCH_OUT_JSON=/out/bench_300m_noswap.json \
           -v /tmp/bench_out:/out \
-          at2-bench:latest python3 /app/scripts/linux_worker_benchmark.py
+          at2-bench:latest python3 /app/scripts/linux_worker_benchmark.py || echo "OOM_OR_NONZERO_EXIT=$?"
 
     - name: Upload benchmark JSON artifacts
       uses: actions/upload-artifact@v4

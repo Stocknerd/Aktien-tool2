@@ -276,7 +276,7 @@ def bench_profile(app_dir: Path, port: int, workers: int, preload: bool, rep: in
         "app:app",
     ]
     if preload:
-        cmd.insert(4, "--preload")
+        cmd.insert(-1, "--preload")
 
     env = os.environ.copy()
     env.setdefault("SECRET_KEY", "bench-secret-key")
