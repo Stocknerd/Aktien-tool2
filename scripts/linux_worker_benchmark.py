@@ -266,11 +266,130 @@ def run_synthetic_update_job(work_dir: Path) -> Dict[str, Any]:
     }
 
 
-def bench_profile(app_dir: Path, port: int, workers: int, preload: bool, rep: int) -> Dict[str, Any]:
+def _worker_pids(master_pid: int) -> List[int]:
+    pids: List[int] = []
+    for p in Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        pid = int(p.name)
+        if pid == master_pid:
+            continue
+        try:
+            stat_txt = (p / "stat").read_text()
+            rparen = stat_txt.rfind(")")
+            ppid = int(stat_txt[rparen + 2 :].split()[1])
+            if ppid == master_pid:
+                pids.append(pid)
+        except Exception:
+            continue
+    return sorted(pids)
+
+
+def run_recycling_test(app_dir: Path, port: int, workers: int, preload: bool) -> Dict[str, Any]:
+    """Verify --max-requests worker recycling rotates worker PIDs cleanly with 0 HTTP errors."""
+    cmd = [
+        sys.executable, "-m", "gunicorn",
+        "--workers", str(workers),
+        "--max-requests", "30",
+        "--max-requests-jitter", "5",
+        "--timeout", "120",
+        "--bind", f"127.0.0.1:{port}",
+        "app:app",
+    ]
+    if preload:
+        cmd.insert(-1, "--preload")
+    env = os.environ.copy()
+    env.setdefault("SECRET_KEY", "bench-secret-key")
+    env.setdefault("INTERNAL_HEALTH_TOKEN", "bench-health-token")
+    env["RIGHTS_ENFORCEMENT_MODE"] = "strict"
+    proc = subprocess.Popen(cmd, cwd=str(app_dir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        healthy, _ = wait_for_health(f"{base_url}/health/data", proc=proc, timeout_s=45.0)
+        if not healthy:
+            return {"status": "FAILED_START", "cgroup": read_cgroup_stats()}
+        before_pids = _worker_pids(proc.pid)
+        before_mem = read_proc_tree_memory(proc.pid)["totals"]
+        batch = run_load_batch(base_url, concurrency=max(2, workers), total_requests=80)
+        time.sleep(0.5)
+        after_pids = _worker_pids(proc.pid)
+        after_mem = read_proc_tree_memory(proc.pid)["totals"]
+        rotated = set(before_pids) != set(after_pids) and len(after_pids) == workers
+        return {
+            "status": "OK" if (batch["errors"] == 0 and rotated) else "WARN",
+            "before_pids": before_pids,
+            "after_pids": after_pids,
+            "pids_rotated": rotated,
+            "load": batch,
+            "before_pss_mb": before_mem.get("pss_mb"),
+            "after_pss_mb": after_mem.get("pss_mb"),
+            "cgroup": read_cgroup_stats(),
+        }
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def run_fault_recovery_test(app_dir: Path, port: int, workers: int, preload: bool) -> Dict[str, Any]:
+    """Kill one Gunicorn worker via SIGKILL and verify master respawns and /health/data recovers."""
     cmd = [
         sys.executable, "-m", "gunicorn",
         "--workers", str(workers),
         "--max-requests", "1000",
+        "--max-requests-jitter", "100",
+        "--timeout", "120",
+        "--bind", f"127.0.0.1:{port}",
+        "app:app",
+    ]
+    if preload:
+        cmd.insert(-1, "--preload")
+    env = os.environ.copy()
+    env.setdefault("SECRET_KEY", "bench-secret-key")
+    env.setdefault("INTERNAL_HEALTH_TOKEN", "bench-health-token")
+    env["RIGHTS_ENFORCEMENT_MODE"] = "strict"
+    proc = subprocess.Popen(cmd, cwd=str(app_dir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        healthy, _ = wait_for_health(f"{base_url}/health/data", proc=proc, timeout_s=45.0)
+        if not healthy:
+            return {"status": "FAILED_START", "cgroup": read_cgroup_stats()}
+        before_pids = _worker_pids(proc.pid)
+        victim_pid = before_pids[0]
+        os.kill(victim_pid, signal.SIGKILL)
+        recovered, rec_ms = wait_for_health(f"{base_url}/health/data", proc=proc, timeout_s=20.0)
+        time.sleep(0.5)
+        after_pids = _worker_pids(proc.pid)
+        post_batch = run_load_batch(base_url, concurrency=2, total_requests=10)
+        return {
+            "status": "OK" if (recovered and post_batch["errors"] == 0 and len(after_pids) == workers and victim_pid not in after_pids) else "FAIL",
+            "killed_pid": victim_pid,
+            "before_pids": before_pids,
+            "after_pids": after_pids,
+            "recovery_ms": rec_ms,
+            "post_recovery_errors": post_batch["errors"],
+            "cgroup": read_cgroup_stats(),
+        }
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def bench_profile(app_dir: Path, port: int, workers: int, preload: bool, rep: int, run_parallel_upd: bool = False) -> Dict[str, Any]:
+    cmd = [
+        sys.executable, "-m", "gunicorn",
+        "--workers", str(workers),
+        "--max-requests", "1000",
+        "--max-requests-jitter", "100",
         "--timeout", "120",
         "--bind", f"127.0.0.1:{port}",
         "app:app",
@@ -311,7 +430,7 @@ def bench_profile(app_dir: Path, port: int, workers: int, preload: bool, rep: in
         cpu_ticks_delta = max(0, post_mem["totals"]["cpu_ticks"] - cold_mem["totals"]["cpu_ticks"])
 
         parallel_update = None
-        if workers == 2 and preload and rep == 1:
+        if run_parallel_upd or (workers == 2 and preload and rep == 1):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 f_load = pool.submit(run_load_batch, base_url, 10, 40)
                 f_upd = pool.submit(run_synthetic_update_job, app_dir)
@@ -363,13 +482,37 @@ def main() -> int:
         csv_sha = generate_synthetic_csv(work_dir / "stock_data.csv")
 
         separate_update = run_synthetic_update_job(work_dir)
+        profiles_env = os.environ.get("BENCH_PROFILES", "").strip()
+        if profiles_env:
+            selected_profiles = []
+            for item in profiles_env.split(","):
+                w_str, p_str = item.strip().split(":")
+                selected_profiles.append((int(w_str), p_str.lower() in ("1", "true", "yes")))
+        else:
+            selected_profiles = [(w, p) for w in (1, 2, 3) for p in (False, True)]
+
+        reps = int(os.environ.get("BENCH_REPS", "2"))
+        do_parallel = os.environ.get("BENCH_PARALLEL_UPDATE", "0") == "1"
+        do_recycling = os.environ.get("BENCH_TEST_RECYCLING", "0") == "1"
+        do_fault = os.environ.get("BENCH_TEST_FAULT", "0") == "1"
+
         profiles: List[Dict[str, Any]] = []
         port = 8100
-        for workers in (1, 2, 3):
-            for preload in (False, True):
-                for rep in (1, 2):
-                    port += 1
-                    profiles.append(bench_profile(work_dir, port, workers, preload, rep))
+        for workers, preload in selected_profiles:
+            for rep in range(1, reps + 1):
+                port += 1
+                profiles.append(bench_profile(work_dir, port, workers, preload, rep, run_parallel_upd=(do_parallel and rep == 1)))
+
+        recycling_result = None
+        fault_result = None
+        if selected_profiles:
+            w0, p0 = selected_profiles[0]
+            if do_recycling:
+                port += 1
+                recycling_result = run_recycling_test(work_dir, port, w0, p0)
+            if do_fault:
+                port += 1
+                fault_result = run_fault_recovery_test(work_dir, port, w0, p0)
 
         ok_count = sum(1 for p in profiles if p.get("status") == "OK")
         result = {
@@ -381,6 +524,8 @@ def main() -> int:
             "ok_profiles": ok_count,
             "separate_update_job": separate_update,
             "profiles": profiles,
+            "recycling_test": recycling_result,
+            "fault_recovery_test": fault_result,
         }
         out_path = Path(os.environ.get("BENCH_OUT_JSON", "/tmp/linux_worker_benchmark_raw.json"))
         out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")

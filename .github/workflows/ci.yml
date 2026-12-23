@@ -2,7 +2,7 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ "main", "fix/at2-run01", "fix/at2-run05" ]
+    branches: [ "main", "fix/at2-run01", "fix/at2-run05", "fix/at2-run06" ]
   pull_request:
     branches: [ "main" ]
 
@@ -56,6 +56,7 @@ jobs:
         Symbol,Security,GICS Sector,valid_yahoo_ticker,resolved_name,resolved_exchange,resolved_score,SourceIndex,Sektor,Währung,Region,Branche,Vortagesschlusskurs,Dividendenrendite,Ausschüttungsquote,KGV,Forward PE,KBV,KUV,PEG-Ratio,EV/EBITDA,EBIT,Bruttomarge,Operative Marge,Nettomarge,Marktkapitalisierung,Free Cashflow,Free Cashflow Yield,Operativer Cashflow,Eigenkapitalrendite,Return on Assets,ROIC,Umsatzwachstum 3J (erwartet),Analyst Mean Target,Analyst High Target,Analyst Low Target,Current Price,Recommendation Key,Number of Analysts,Ex-Dividenden-Datum,Dividenden-Frequenz,Dividenden-Betrag,Abfragedatum,Datenquelle,Datenqualität,Fehlende_Kennzahlen
         AAPL,APPLE INC,Information Technology,AAPL,Apple Inc.,NMS,2569100.0,SP500,Technology,USD,US,Consumer Electronics,220.0,0.50,0.15,32.0,27.0,42.0,8.5,2.1,24.0,,0.47,0.35,0.28,3700000000000,100000000000,0.027,135000000000,1.52,0.24,,0.15,290,350,205,221.0,buy,41,2026-08-10,Quarterly,1.08,2026-12-18,Yahoo Finance,0.94,2
         MSFT,MICROSOFT CORP,Information Technology,MSFT,Microsoft Corporation,NMS,2000000.0,SP500,Technology,USD,US,Software,380.0,0.80,0.25,35.0,30.0,12.0,12.0,2.3,22.0,,0.69,0.44,0.36,2800000000000,70000000000,0.025,100000000000,0.35,0.17,,0.12,450,500,350,382.0,buy,55,2026-08-15,Quarterly,3.0,2026-12-18,Yahoo Finance,0.94,2
+        ROG,Rogers Corporation,Information Technology,ROG,Rogers Corporation,NYQ,1500000.0,SP500,Technology,USD,US,Electronic Components,105.0,0.00,0.00,22.0,19.0,2.1,2.0,1.5,12.0,,0.35,0.12,0.09,1950000000,120000000,0.06,180000000,0.10,0.07,,0.08,125,140,105,106.0,buy,4,,,0.0,2026-12-18,Yahoo Finance,0.92,2
         CSV
         fi
         python -c "from pathlib import Path; from PIL import Image; p = Path('static/logos/DIS.png'); p.parent.mkdir(parents=True, exist_ok=True); (not p.exists() or not p.read_bytes().startswith(b'\x89PNG')) and Image.new('RGBA', (256, 256), (16, 48, 120, 255)).save(p, format='PNG')"
@@ -72,20 +73,21 @@ jobs:
       run: |
         python -m pytest tests/ --collect-only -q
 
-    - name: Run full test suite (incl. Linux review_packets & RUN05 gates)
+    - name: Run full test suite (incl. Linux review_packets & RUN06 gates)
       timeout-minutes: 8
       run: |
-        python -m pytest tests/ -v --ignore=tests/test_rogers_identity.py
+        python -m pytest tests/ -v -rs
       env:
         SECRET_KEY: testing-secret-ci
         INTERNAL_HEALTH_TOKEN: ci-health-token-dummy
         SENTRY_DSN: ""
         OPENAI_API_KEY: "sk-test-dummy-key-for-ci-only"
 
-    - name: Run critical gates & RUN05 suites
+    - name: Run critical gates & RUN06 suites
       timeout-minutes: 5
       run: |
         python -m pytest \
+          tests/test_rogers_identity.py \
           tests/test_data_pipeline.py \
           tests/test_yfinance_stability.py \
           tests/test_rights_policy.py \
@@ -97,7 +99,7 @@ jobs:
           tests/test_logo_assets.py \
           tests/test_logo_pipeline.py \
           tests/test_logo_safety_run05.py \
-          tests/test_index_parsers.py -v
+          tests/test_index_parsers.py -v -rs
       env:
         SECRET_KEY: testing-secret-ci
         INTERNAL_HEALTH_TOKEN: ci-health-token-dummy
@@ -105,9 +107,9 @@ jobs:
         OPENAI_API_KEY: "sk-test-dummy-key-for-ci-only"
 
   linux-worker-benchmark:
-    if: github.ref == 'refs/heads/fix/at2-run05'
+    if: github.ref == 'refs/heads/fix/at2-run06'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
     - uses: actions/checkout@v4
@@ -127,28 +129,52 @@ jobs:
         DOCKERFILE
         docker build -f /tmp/Dockerfile.bench -t at2-bench:latest .
 
-    - name: Run cgroup-limited benchmark (416MB host budget with swap)
+    - name: Run isolated per-profile cgroup benchmarks (300MB no-swap & 416MB with swap, honest exit capture)
       run: |
         mkdir -p /tmp/bench_out
-        docker run --rm \
-          --memory=416m --memory-swap=1200m \
-          -e BENCH_BUDGET_LABEL=416m_with_swap \
-          -e BENCH_OUT_JSON=/out/bench_416m_swap.json \
-          -v /tmp/bench_out:/out \
-          at2-bench:latest python3 /app/scripts/linux_worker_benchmark.py
+        echo "[]" > /tmp/bench_out/summary.json
+        run_case() {
+          local label="$1"
+          local mem="$2"
+          local swap="$3"
+          local prof="$4"
+          local extra_par="$5"
+          local extra_rec="$6"
+          local extra_flt="$7"
+          local out_json="/out/${label}.json"
+          set +e
+          docker run --rm \
+            --memory="${mem}" --memory-swap="${swap}" \
+            -e BENCH_BUDGET_LABEL="${label}" \
+            -e BENCH_PROFILES="${prof}" \
+            -e BENCH_REPS=1 \
+            -e BENCH_PARALLEL_UPDATE="${extra_par}" \
+            -e BENCH_TEST_RECYCLING="${extra_rec}" \
+            -e BENCH_TEST_FAULT="${extra_flt}" \
+            -e BENCH_OUT_JSON="${out_json}" \
+            -v /tmp/bench_out:/out \
+            at2-bench:latest python3 /app/scripts/linux_worker_benchmark.py
+          local rc=$?
+          set -e
+          echo "CASE ${label} -> EXIT=${rc}"
+          python3 -c "import json, pathlib; p = pathlib.Path('/tmp/bench_out/summary.json'); data = json.loads(p.read_text()); data.append({'label': '${label}', 'memory': '${mem}', 'memory_swap': '${swap}', 'profile': '${prof}', 'exit_code': ${rc}, 'oom_killed': (${rc} == 137), 'status': 'PASS' if ${rc} == 0 else 'FAIL_OR_OOM'}); p.write_text(json.dumps(data, indent=2))"
+        }
 
-    - name: Run cgroup-limited benchmark (300MB app sub-budget, no swap)
-      run: |
-        docker run --rm \
-          --memory=300m --memory-swap=300m \
-          -e BENCH_BUDGET_LABEL=300m_app_subbudget_noswap \
-          -e BENCH_OUT_JSON=/out/bench_300m_noswap.json \
-          -v /tmp/bench_out:/out \
-          at2-bench:latest python3 /app/scripts/linux_worker_benchmark.py || echo "OOM_OR_NONZERO_EXIT=$?"
+        # Budget A: 300MB app sub-budget, NO swap (each profile isolated)
+        run_case "300m_noswap_1w_nopreload" "300m" "300m" "1:false" "1" "1" "1"
+        run_case "300m_noswap_1w_preload"   "300m" "300m" "1:true"  "1" "0" "0"
+        run_case "300m_noswap_2w_nopreload" "300m" "300m" "2:false" "0" "0" "0"
+        run_case "300m_noswap_2w_preload"   "300m" "300m" "2:true"  "1" "1" "1"
+
+        # Budget B: 416MB host budget with swap
+        run_case "416m_swap_1w_nopreload"   "416m" "1200m" "1:false" "1" "1" "1"
+        run_case "416m_swap_2w_preload"     "416m" "1200m" "2:true"  "1" "1" "1"
+
+        cat /tmp/bench_out/summary.json
 
     - name: Upload benchmark JSON artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: linux-worker-benchmark-json
+        name: linux-worker-benchmark-run06-json
         path: /tmp/bench_out/*.json
         retention-days: 7

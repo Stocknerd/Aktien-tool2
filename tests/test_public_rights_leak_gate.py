@@ -32,27 +32,28 @@ def test_public_endpoints_leak_no_secrets_no_100x_and_strip_unlicensed_quotes(mo
     monkeypatch.setenv("INTERNAL_HEALTH_TOKEN", "ci-health-token-dummy")
     client = flask_app.app.test_client()
 
-    # 1. Public HTML pages
-    for route in ("/", "/screener", "/compare", "/verzeichnis"):
+    # 1. Public HTML pages (incl. compare)
+    for route in ("/", "/screener", "/compare", "/compare?t1=AAPL&t2=MSFT", "/verzeichnis"):
         resp = client.get(route)
         assert resp.status_code in (200, 301), f"Unexpected status {resp.status_code} on {route}"
         _assert_no_forbidden_leaks(resp.get_data(as_text=True), route)
         _assert_no_forbidden_leaks(resp.headers.get("Location", ""), f"{route}:Location")
 
     # 2. Search & Screener APIs
-    for api_route in ("/api/search-all?q=AAPL", "/api/screener"):
+    for api_route in ("/api/search-all?q=AAPL", "/api/search-all?q=ROG", "/api/screener"):
         resp = client.get(api_route)
         assert resp.status_code == 200, f"Unexpected status {resp.status_code} on {api_route}"
         _assert_no_forbidden_leaks(resp.get_data(as_text=True), api_route)
 
     # 3. Public Instrument API (must fail-closed on Yahoo Finance in strict mode)
-    r_inst = client.get("/api/v1/public/instrument/AAPL")
-    assert r_inst.status_code == 200
-    inst_json = r_inst.get_json()
-    assert inst_json["rights_flag"] == "HOLD_STRIPPED"
-    assert inst_json["data"]["Current Price"] is None
-    assert inst_json["data"]["KGV"] is None
-    _assert_no_forbidden_leaks(json.dumps(inst_json), "/api/v1/public/instrument/AAPL")
+    for sym in ("AAPL", "ROG"):
+        r_inst = client.get(f"/api/v1/public/instrument/{sym}")
+        assert r_inst.status_code == 200
+        inst_json = r_inst.get_json()
+        assert inst_json["rights_flag"] == "HOLD_STRIPPED"
+        assert inst_json["data"]["Current Price"] is None
+        assert inst_json["data"]["KGV"] is None
+        _assert_no_forbidden_leaks(json.dumps(inst_json), f"/api/v1/public/instrument/{sym}")
 
     # 4. Health endpoints (public /health/data vs auth-guarded /health/internal)
     r_health = client.get("/health/data")

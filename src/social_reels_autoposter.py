@@ -32,7 +32,7 @@ from src.publishing_safety import (
     review_metadata_for_content,
     validate_calendar_entries,
 )
-from core import render_stock_card, render_compare, CSV_FILE
+from core import get_clean_name, render_stock_card, render_compare, CSV_FILE
 from ai_logic import get_tool_promotion_caption, get_ai_verdict, get_ai_comparison_verdict
 from social_publisher import (
     post_facebook_reel,
@@ -209,7 +209,7 @@ def run_track_stock():
         print("STOCK TRACK: Duel mode selected!")
         row_a_series = top_100.sample(n=1).iloc[0]
         sym_a = str(row_a_series.get('Symbol'))
-        name_a = str(row_a_series.get('Security'))
+        name_a = get_clean_name(row_a_series)
         sect_a = row_a_series.get('Sektor')
         
         # Look for a peer in the same sector
@@ -227,7 +227,7 @@ def run_track_stock():
         row_a = row_a_series.to_dict()
         row_b = row_b_series.to_dict()
         
-        sym_b, name_b = str(row_b.get('Symbol')), str(row_b.get('Security'))
+        sym_b, name_b = str(row_b.get('Symbol')), get_clean_name(row_b)
         print(f"Duel Matchup: {name_a} ({sym_a}) vs {name_b} ({sym_b})")
         
         fin_a = extract_financial_data(row_a)
@@ -253,7 +253,7 @@ def run_track_stock():
     else:
         print("STOCK TRACK: Single check mode selected!")
         candidate = top_100.sample(n=1).iloc[0]
-        sym, name = str(candidate.get('Symbol')), str(candidate.get('Security'))
+        sym, name = str(candidate.get('Symbol')), get_clean_name(candidate)
         print(f"Stock Pick: {name} ({sym})")
         
         fin = extract_financial_data(candidate)
