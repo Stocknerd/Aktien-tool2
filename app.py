@@ -682,15 +682,15 @@ def get_or_create_default_stock_image(ticker, row=None):
     return filename, seo_ctx
 
 _DIV_CAL_CACHE_DATA = None
-_DIV_CAL_CACHE_MTIME = 0.0
+_DIV_CAL_CACHE_MTIME = None
 _div_cal_cache_lock = threading.Lock()
 
 _SCREENER_CACHE_DATA = None
-_SCREENER_CACHE_MTIME = 0.0
+_SCREENER_CACHE_MTIME = None
 _screener_cache_lock = threading.Lock()
 
 _SEARCH_ALL_CACHE_DATA = None
-_SEARCH_ALL_CACHE_MTIME = 0.0
+_SEARCH_ALL_CACHE_MTIME = None
 _search_all_cache_lock = threading.Lock()
 
 # ─── Regular Routes ──────────────────────────────────────────
@@ -753,16 +753,21 @@ def dividend_calendar_page():
 @app.route('/api/dividenden-kalender')
 def api_dividend_calendar():
     global _DIV_CAL_CACHE_DATA, _DIV_CAL_CACHE_MTIME
+    from src.data_pipeline import rights_policy
     mtime = os.path.getmtime(core.CSV_FILE) if os.path.exists(core.CSV_FILE) else 0.0
-    
-    if _DIV_CAL_CACHE_DATA is not None and mtime == _DIV_CAL_CACHE_MTIME:
+    rights_mode = rights_policy.get_rights_mode()
+    cache_key = (mtime, rights_mode)
+
+    if _DIV_CAL_CACHE_DATA is not None and cache_key == _DIV_CAL_CACHE_MTIME:
         return Response(_DIV_CAL_CACHE_DATA, mimetype='application/json')
-        
+
     with _div_cal_cache_lock:
-        if _DIV_CAL_CACHE_DATA is not None and mtime == _DIV_CAL_CACHE_MTIME:
+        if _DIV_CAL_CACHE_DATA is not None and cache_key == _DIV_CAL_CACHE_MTIME:
             return Response(_DIV_CAL_CACHE_DATA, mimetype='application/json')
-            
+
         df = core.load_df()
+        if rights_mode == 'strict':
+            df = rights_policy.sanitize_public_dataset(df, use_case='public_display')
         
         # Helper to safely convert to float (must reject inf/nan for JSON)
         import math
@@ -830,41 +835,46 @@ def api_dividend_calendar():
         
         json_payload = json.dumps({'stocks': results, 'sectors': all_sectors, 'total': len(results)})
         _DIV_CAL_CACHE_DATA = json_payload
-        _DIV_CAL_CACHE_MTIME = mtime
+        _DIV_CAL_CACHE_MTIME = cache_key
         
     return Response(json_payload, mimetype='application/json')
 
 @app.route('/api/search-all')
 def api_search_all():
     global _SEARCH_ALL_CACHE_DATA, _SEARCH_ALL_CACHE_MTIME
+    from src.data_pipeline import rights_policy
     mtime = os.path.getmtime(core.CSV_FILE) if os.path.exists(core.CSV_FILE) else 0.0
-    
-    if _SEARCH_ALL_CACHE_DATA is not None and mtime == _SEARCH_ALL_CACHE_MTIME:
+    rights_mode = rights_policy.get_rights_mode()
+    cache_key = (mtime, rights_mode)
+
+    if _SEARCH_ALL_CACHE_DATA is not None and cache_key == _SEARCH_ALL_CACHE_MTIME:
         return Response(_SEARCH_ALL_CACHE_DATA, mimetype='application/json')
-        
+
     with _search_all_cache_lock:
-        if _SEARCH_ALL_CACHE_DATA is not None and mtime == _SEARCH_ALL_CACHE_MTIME:
+        if _SEARCH_ALL_CACHE_DATA is not None and cache_key == _SEARCH_ALL_CACHE_MTIME:
             return Response(_SEARCH_ALL_CACHE_DATA, mimetype='application/json')
-            
+
         index = core.get_search_index()
         results = [{
             'symbol': item['symbol'],
             'name': item['name'],
-            'div_yield': item.get('div_yield', 0.0),
+            'div_yield': None if rights_mode == 'strict' else item.get('div_yield', 0.0),
             'sector': item.get('sector', '')
         } for item in index]
-        
-        json_payload = json.dumps({'stocks': results})
+
+        json_payload = json.dumps({'stocks': results, 'rights_mode': rights_mode})
         _SEARCH_ALL_CACHE_DATA = json_payload
-        _SEARCH_ALL_CACHE_MTIME = mtime
+        _SEARCH_ALL_CACHE_MTIME = cache_key
         
     return Response(json_payload, mimetype='application/json')
 
 # ─── Aktien-Screener ─────────────────────────────────────────
 def _build_screener_cache():
     global _SCREENER_CACHE_DATA, _SCREENER_CACHE_MTIME
+    from src.data_pipeline import rights_policy
     mtime = os.path.getmtime(core.CSV_FILE) if os.path.exists(core.CSV_FILE) else 0.0
-    if _SCREENER_CACHE_DATA is not None and mtime == _SCREENER_CACHE_MTIME:
+    cache_key = (mtime, rights_policy.get_rights_mode())
+    if _SCREENER_CACHE_DATA is not None and cache_key == _SCREENER_CACHE_MTIME:
         return _SCREENER_CACHE_DATA
     # Trigger population via api_screener logic
     api_screener()
@@ -943,16 +953,21 @@ def p2p_dashboard():
 @app.route('/api/screener')
 def api_screener():
     global _SCREENER_CACHE_DATA, _SCREENER_CACHE_MTIME
+    from src.data_pipeline import rights_policy
     mtime = os.path.getmtime(core.CSV_FILE) if os.path.exists(core.CSV_FILE) else 0.0
-    
-    if _SCREENER_CACHE_DATA is not None and mtime == _SCREENER_CACHE_MTIME:
+    rights_mode = rights_policy.get_rights_mode()
+    cache_key = (mtime, rights_mode)
+
+    if _SCREENER_CACHE_DATA is not None and cache_key == _SCREENER_CACHE_MTIME:
         return Response(_SCREENER_CACHE_DATA, mimetype='application/json')
-        
+
     with _screener_cache_lock:
-        if _SCREENER_CACHE_DATA is not None and mtime == _SCREENER_CACHE_MTIME:
+        if _SCREENER_CACHE_DATA is not None and cache_key == _SCREENER_CACHE_MTIME:
             return Response(_SCREENER_CACHE_DATA, mimetype='application/json')
-            
+
         df = core.load_df()
+        if rights_mode == 'strict':
+            df = rights_policy.sanitize_public_dataset(df, use_case='public_display')
         
         import math
         def safe_float(val, default=None):
@@ -1067,9 +1082,9 @@ def api_screener():
             
         all_sectors = sorted(set(s for s in df[df['Sektor'].notna()]['Sektor'].unique() if s))
         
-        json_payload = json.dumps({'stocks': results, 'sectors': all_sectors, 'total': len(results)})
+        json_payload = json.dumps({'stocks': results, 'sectors': all_sectors, 'total': len(results), 'rights_mode': rights_mode})
         _SCREENER_CACHE_DATA = json_payload
-        _SCREENER_CACHE_MTIME = mtime
+        _SCREENER_CACHE_MTIME = cache_key
         
     return Response(json_payload, mimetype='application/json')
 
@@ -1179,13 +1194,15 @@ def search():
     def normalize(s):
         return str(s).lower().replace('-', ' ').replace('.', ' ').strip()
     q_norm = normalize(q)
+    from src.data_pipeline import rights_policy
+    strict_mode = rights_policy.get_rights_mode() == 'strict'
     index = core.get_search_index()
     for item in index:
         if q_norm in item['norm_sym'] or q_norm in item['norm_name'] or q_norm in item['norm_lng']:
             candidates.append({
                 'symbol': item['symbol'], 
                 'name': item['name'],
-                'div_yield': item.get('div_yield', 0.0),
+                'div_yield': None if strict_mode else item.get('div_yield', 0.0),
                 'sector': item.get('sector', '')
             })
         if len(candidates) >= 15: break
@@ -1209,6 +1226,22 @@ def calculate_dividend():
         return jsonify({'error': 'Ticker not found'}), 404
     
     row = row.iloc[0]
+    from src.data_pipeline import rights_policy
+    if rights_policy.get_rights_mode() == 'strict':
+        filtered = rights_policy.filter_public_row(row.to_dict(), use_case='public_display')
+        if filtered.get('Vortagesschlusskurs') is None or filtered.get('Dividendenrendite') is None:
+            return jsonify({
+                'symbol': ticker,
+                'rights_restricted': True,
+                'rights_flag': filtered.get('_rights_status'),
+                'yield': None,
+                'price': None,
+                'shares': None,
+                'amount': None,
+                'annual': None,
+                'monthly': None,
+                'message': 'Kurs- und Renditedaten im strict-Modus nicht verfügbar (N/A)',
+            }), 200
     
     # Parse Yield
     div_yield_str = str(row.get('Dividendenrendite', '0'))
@@ -1987,6 +2020,77 @@ def admin_bugs():
         """
     except Exception as e:
         return f"Error reading bugs: {e}", 500
+
+@app.route('/prototype/widget/<ticker>')
+def widget_prototype(ticker):
+    if os.environ.get('ENABLE_WIDGET_PROTOTYPE') != '1':
+        return jsonify({"error": "Widget prototype disabled"}), 404
+
+    ticker = ticker.upper().strip()
+    df = core.load_df()
+    match = df[df['Symbol'].astype(str).str.upper() == ticker]
+    if match.empty:
+        return jsonify({"error": f"Ticker '{ticker}' not found"}), 404
+
+    row_dict = match.iloc[0].to_dict()
+    company_name = core.get_clean_name(row_dict)
+
+    from src.symbol_mapping import resolve_instrument_mapping
+    mapping = resolve_instrument_mapping(row_dict)
+
+    # Enforce strict logo rights mode on prototype (verified brand asset or neutral monogram)
+    prev_rights = os.environ.get('RIGHTS_ENFORCEMENT_MODE')
+    os.environ['RIGHTS_ENFORCEMENT_MODE'] = 'strict'
+    try:
+        logo_img = core.load_and_fit_logo(ticker, company_name=company_name, max_w=120, max_h=80)
+        manifest_entry = core.get_logo_manifest_entry(ticker) or {}
+        is_verified_logo = (
+            isinstance(manifest_entry, dict)
+            and manifest_entry.get('status') == 'OK'
+            and manifest_entry.get('rights_status') == 'VERIFIED_BRAND_ASSET'
+        )
+        logo_rights_label = 'VERIFIED_BRAND_ASSET' if is_verified_logo else 'STRICT_MONOGRAM_FALLBACK'
+    finally:
+        if prev_rights is None:
+            os.environ.pop('RIGHTS_ENFORCEMENT_MODE', None)
+        else:
+            os.environ['RIGHTS_ENFORCEMENT_MODE'] = prev_rights
+
+    import base64
+    from io import BytesIO
+    from flask import make_response
+    buf = BytesIO()
+    logo_img.save(buf, format='PNG')
+    logo_data_uri = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
+
+    consent_mode = os.environ.get('CONSENT_MODE', 'ccm19').strip().lower()
+    if consent_mode != 'simulated':
+        consent_mode = 'ccm19'
+    simulate_error = request.args.get('simulate_error') == '1'
+
+    resp = make_response(render_template(
+        'widget_prototype.html',
+        ticker=ticker,
+        company_name=company_name,
+        mapping=mapping,
+        logo_data_uri=logo_data_uri,
+        logo_rights_label=logo_rights_label,
+        consent_mode=consent_mode,
+        simulate_error=simulate_error,
+    ))
+    resp.headers['Content-Security-Policy'] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://s3.tradingview.com; "
+        "frame-src 'self' https://www.tradingview.com https://s3.tradingview.com https://www.tradingview-widget.com; "
+        "connect-src 'self' https://*.tradingview.com wss://*.tradingview.com; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https://*.tradingview.com; "
+        "frame-ancestors 'self' https://schatzsuche40.de https://*.schatzsuche40.de; "
+        "base-uri 'self'; object-src 'none'"
+    )
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
 
 if __name__ == '__main__':
     saas_logic.init_db()

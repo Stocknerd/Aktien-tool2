@@ -2,7 +2,7 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ "main", "fix/at2-run01", "fix/at2-run05", "fix/at2-run06" ]
+    branches: [ "main", "fix/at2-run01", "fix/at2-run05", "fix/at2-run06", "fix/at2-run08" ]
   pull_request:
     branches: [ "main" ]
 
@@ -66,7 +66,7 @@ jobs:
     - name: Syntax check core & pipeline
       run: |
         python -m py_compile app.py core.py ops_middleware.py update_market_data.py \
-          src/health_status.py src/logo_pipeline.py src/readonly_contract.py src/index_parsers.py \
+          src/health_status.py src/logo_pipeline.py src/readonly_contract.py src/index_parsers.py src/symbol_mapping.py \
           src/data_pipeline/schema.py src/data_pipeline/locking.py \
           src/data_pipeline/quality_gate.py src/data_pipeline/runner.py src/data_pipeline/rights_policy.py \
           scripts/linux_worker_benchmark.py
@@ -101,7 +101,9 @@ jobs:
           tests/test_logo_assets.py \
           tests/test_logo_pipeline.py \
           tests/test_logo_safety_run05.py \
-          tests/test_index_parsers.py -v -rs
+          tests/test_index_parsers.py \
+          tests/test_widget_prototype_run07.py \
+          tests/test_run08_acceptance.py -v -rs
       env:
         SECRET_KEY: testing-secret-ci
         INTERNAL_HEALTH_TOKEN: ci-health-token-dummy
@@ -109,7 +111,7 @@ jobs:
         OPENAI_API_KEY: "sk-test-dummy-key-for-ci-only"
 
   linux-worker-benchmark:
-    if: github.ref == 'refs/heads/fix/at2-run06'
+    if: github.ref == 'refs/heads/fix/at2-run06' || github.ref == 'refs/heads/fix/at2-run08'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 

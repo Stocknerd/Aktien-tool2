@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ company_name }} ({{ ticker }}) – Kurswidget-Prototyp</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 16px;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    .banner {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #fde68a;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.88rem;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .logo-box {
+      width: 72px;
+      height: 48px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .logo-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .title-block h1 { margin: 0; font-size: 1.25rem; }
+    .meta { color: var(--muted); font-size: 0.88rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .kv {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .kv .k { color: var(--muted); font-size: 0.78rem; }
+    .kv .v { font-weight: 700; font-size: 1rem; margin-top: 2px; }
+    .consent-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    button {
+      cursor: pointer;
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 600;
+      font-size: 0.86rem;
+    }
+    button:focus-visible, a:focus-visible {
+      outline: 3px solid #38bdf8;
+      outline-offset: 2px;
+    }
+    .btn-grant { background: var(--accent); color: #042f2e; }
+    .btn-neutral { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+    .btn-revoke { background: rgba(239, 68, 68, 0.16); color: #fecaca; border: 1px solid rgba(239, 68, 68, 0.45); }
+    .btn-grant:disabled, .btn-neutral:disabled, .btn-revoke:disabled { opacity: 0.45; cursor: not-allowed; }
+    .widget-stage {
+      min-height: 280px;
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      text-align: center;
+      background: #0f172a;
+    }
+    .deep-link {
+      display: inline-block;
+      margin-top: 10px;
+      color: #38bdf8;
+      font-weight: 600;
+      text-decoration: underline;
+    }
+    .tv-mount { width: 100%; min-height: 360px; }
+    @media (max-width: 600px) {
+      body { padding: 10px; }
+      .card { padding: 14px; }
+      .btn-row { width: 100%; }
+      .btn-row button { flex: 1 1 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="banner" role="note">
+      {% if consent_mode == 'simulated' %}
+        <strong>Staging-Demo (RUN08 / SIMULIERT – KEINE ECHTE CCM19-ABNAHME):</strong>
+        Simulierte Consent-Steuerung für Abnahmetests. Echte produktive CCM19-Konfiguration bleibt unverändert (<strong>HOLD</strong>).
+      {% else %}
+        <strong>Produktiv-Consent-Modus (CCM19 Fail-Closed / RUN08):</strong>
+        Widget bleibt ohne explizite TradingView-Freigabe durch echtes <code>window.CCM</code> strikt deaktiviert (<strong>0 Drittanbieter-Requests</strong>).
+      {% endif %}
+    </div>
+
+    <section class="card" aria-label="Unternehmensstammdaten">
+      <div class="header">
+        <div class="logo-box">
+          <img src="{{ logo_data_uri }}" alt="Logo {{ company_name }}">
+        </div>
+        <div class="title-block">
+          <h1>{{ company_name }} ({{ ticker }})</h1>
+          <div class="meta">
+            Börse: {{ mapping.exchange_name or 'Unbekannt (fail-closed)' }}
+            &middot; Mapping: <strong>{{ mapping.mapping_status }}</strong>
+            {% if mapping.tv_symbol %}&middot; Widget-Symbol: <code>{{ mapping.tv_symbol }}</code>{% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="kv">
+          <div class="k">Backend-Kurs (strict)</div>
+          <div class="v" id="backend-price">N/A</div>
+        </div>
+        <div class="kv">
+          <div class="k">Backend-KGV (strict)</div>
+          <div class="v" id="backend-pe">N/A</div>
+        </div>
+        <div class="kv">
+          <div class="k">Währung</div>
+          <div class="v">{{ mapping.currency or 'N/A' }}</div>
+        </div>
+        <div class="kv">
+          <div class="k">Logo-Status (strict)</div>
+          <div class="v">{{ logo_rights_label }}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Einwilligungssteuerung">
+      <div class="consent-bar">
+        <div>
+          <strong>Drittanbieter-Kurswidget (TradingView)</strong>
+          <div class="meta" id="consent-status" aria-live="polite">
+            Consent-Status: <strong id="consent-state-label">INITIAL (keine Drittanbieter-Requests)</strong>
+          </div>
+        </div>
+      </div>
+
+      {% if consent_mode == 'simulated' %}
+      <div class="btn-row" role="group" aria-label="Simulierte Consent-Steuerung">
+        <button type="button" id="btn-reject" class="btn-neutral">Alle ablehnen</button>
+        <button type="button" id="btn-category" class="btn-neutral">Nur Statistik (ohne TradingView)</button>
+        <button type="button" id="btn-grant" class="btn-grant">TradingView Widget akzeptieren</button>
+        <button type="button" id="btn-revoke" class="btn-revoke" disabled>Einwilligung widerrufen</button>
+      </div>
+      {% else %}
+      <div class="meta" style="margin-top: 8px;" id="ccm19-mode-note">
+        CCM19-Adapter aktiv: Es erfolgt keine künstliche Einwilligung. Ohne konfigurierten und akzeptierten CCM19-Dienst „TradingView Widget“ bleibt das Widget gesperrt.
+      </div>
+      {% endif %}
+
+      <p class="meta" style="margin: 10px 0 0 0;">
+        Hinweis: Indikative / ggf. verzögerte Kursdaten via TradingView (keine Echtzeit-Garantie, z. B. Xetra/LSE/TSX ca. 15 Min. verzögert).
+        Bei Verweigerung, Widerruf oder Ladefehler werden ausschließlich N/A und ggf. ein verifizierter Deep Link angezeigt.
+      </p>
+    </section>
+
+    <section class="card" aria-label="Kursanzeige">
+      <div id="widget-fallback" class="widget-stage">
+        <div style="font-size: 1.05rem; font-weight: 700;" id="fallback-headline">Kursanzeige: N/A (ohne Drittanbieter-Consent)</div>
+        <p class="meta" style="max-width: 560px;" id="fallback-desc">
+          {% if mapping.mapping_status == 'VERIFIED' %}
+            Es wurden keine Daten von TradingView geladen. Du kannst den offiziellen Kurs direkt bei der Börse prüfen:
+          {% else %}
+            Für dieses Symbol liegt keine eindeutig verifizierte Börsenzuordnung vor (fail-closed, kein geratener Deep Link oder Widget-Abruf).
+          {% endif %}
+        </p>
+        {% if mapping.deep_link_url %}
+          <a class="deep-link" href="{{ mapping.deep_link_url }}" target="_blank" rel="noopener noreferrer">
+            {{ mapping.deep_link_label }} &rarr;
+          </a>
+        {% endif %}
+      </div>
+
+      <div id="widget-container" class="tv-mount" hidden></div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var CONSENT_MODE = {{ consent_mode | tojson }};
+      var TV_SYMBOL = {{ (mapping.tv_symbol or '') | tojson }};
+      var MAPPING_STATUS = {{ mapping.mapping_status | tojson }};
+      var SIMULATE_ERROR = {{ simulate_error | tojson }};
+      var STORAGE_KEY = 'at2_sim_consent_v1';
+
+      var btnReject = document.getElementById('btn-reject');
+      var btnCategory = document.getElementById('btn-category');
+      var btnGrant = document.getElementById('btn-grant');
+      var btnRevoke = document.getElementById('btn-revoke');
+      var stateLabel = document.getElementById('consent-state-label');
+      var fallbackEl = document.getElementById('widget-fallback');
+      var fallbackHeadline = document.getElementById('fallback-headline');
+      var containerEl = document.getElementById('widget-container');
+      var loadTimer = null;
+
+      function setButtons(grantDisabled, revokeDisabled) {
+        if (btnGrant) btnGrant.disabled = grantDisabled;
+        if (btnRevoke) btnRevoke.disabled = revokeDisabled;
+      }
+
+      function destroyWidget(reason, headline) {
+        if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+        containerEl.innerHTML = '';
+        containerEl.hidden = true;
+        fallbackEl.hidden = false;
+        if (headline) fallbackHeadline.textContent = headline;
+        stateLabel.textContent = reason || 'VERWEIGERT (keine Drittanbieter-Requests)';
+        setButtons((MAPPING_STATUS !== 'VERIFIED' || !TV_SYMBOL), true);
+      }
+
+      function mountTradingViewWidget(modeLabel) {
+        if (MAPPING_STATUS !== 'VERIFIED' || !TV_SYMBOL) {
+          destroyWidget('UNRESOLVED_EXCHANGE (kein Widget-Symbol)', 'Kursanzeige: N/A (keine verifizierte Börse)');
+          return;
+        }
+        if (SIMULATE_ERROR) {
+          destroyWidget('AUSFALL / LADEFEHLER – Fallback auf N/A & Deep Link', 'Kursanzeige: N/A (Widget-Ladefehler / Fallback aktiv)');
+          return;
+        }
+        stateLabel.textContent = modeLabel + ' – Widget wird geladen...';
+        setButtons(true, false);
+        fallbackEl.hidden = true;
+        containerEl.hidden = false;
+        containerEl.innerHTML = '';
+
+        var mount = document.createElement('div');
+        mount.className = 'tradingview-widget-container';
+        var inner = document.createElement('div');
+        inner.className = 'tradingview-widget-container__widget';
+        var copyright = document.createElement('div');
+        copyright.className = 'tradingview-widget-copyright';
+        copyright.innerHTML = '<a href="https://www.tradingview.com/" rel="noopener nofollow" target="_blank"><span style="color:#38bdf8;">Track all markets on TradingView</span></a>';
+        mount.appendChild(inner);
+        mount.appendChild(copyright);
+
+        var script = document.createElement('script');
+        script.type = 'text/javascript';
+        script.async = true;
+        script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-symbol-overview.js';
+        script.text = JSON.stringify({
+          symbols: [[TV_SYMBOL + '|1D']],
+          chartOnly: false,
+          width: '100%',
+          height: 360,
+          locale: 'de_DE',
+          colorTheme: 'dark',
+          autosize: true,
+          showVolume: false,
+          showMA: false,
+          hideDateRanges: false,
+          hideMarketStatus: false,
+          hideSymbolLogo: false,
+          scalePosition: 'right',
+          scaleMode: 'Normal',
+          isTransparent: false
+        });
+        script.onerror = function () {
+          destroyWidget('FEHLER/TIMEOUT – Fallback auf N/A & Deep Link', 'Kursanzeige: N/A (Ladefehler)');
+        };
+        mount.appendChild(script);
+        containerEl.appendChild(mount);
+
+        loadTimer = setTimeout(function () {
+          var hasIframe = containerEl.querySelector('iframe');
+          if (!hasIframe) {
+            destroyWidget('TIMEOUT (8s) – Fallback auf N/A & Deep Link', 'Kursanzeige: N/A (Timeout)');
+          } else {
+            stateLabel.textContent = modeLabel + ' – Widget aktiv';
+          }
+        }, 8000);
+      }
+
+      function hasRealCcm19TradingViewConsent() {
+        var ccm = window.CCM;
+        if (!ccm) return false;
+        var checkList = function (arr) {
+          if (!Array.isArray(arr)) return false;
+          return arr.some(function (item) {
+            return String(item || '').toLowerCase().indexOf('tradingview') !== -1;
+          });
+        };
+        if (checkList(ccm.acceptedEmbeddings)) return true;
+        if (checkList(ccm.acceptedCookies)) return true;
+        return false;
+      }
+
+      if (CONSENT_MODE === 'ccm19') {
+        var evaluateCcm19 = function () {
+          if (hasRealCcm19TradingViewConsent()) {
+            mountTradingViewWidget('CCM19 ERTEILT');
+          } else {
+            destroyWidget('CCM19 FAIL-CLOSED (kein TradingView-Consent)', 'Kursanzeige: N/A (ohne CCM19-Consent)');
+          }
+        };
+        window.addEventListener('ccm19WidgetLoaded', evaluateCcm19);
+        window.addEventListener('ccm19ConsentChanged', evaluateCcm19);
+        evaluateCcm19();
+        return;
+      }
+
+      // Simulated staging mode (strictly isolated from prod CCM19)
+      function applySimulatedState(state) {
+        if (state === 'granted_tradingview') {
+          mountTradingViewWidget('SIMULIERT ERTEILT (TradingView)');
+        } else if (state === 'rejected') {
+          destroyWidget('SIMULIERT ABGELEHNT (Alle ablehnen)', 'Kursanzeige: N/A (Einwilligung abgelehnt)');
+        } else if (state === 'category_other') {
+          destroyWidget('SIMULIERT KATEGORIE-LIMIT (nur Statistik, kein TradingView)', 'Kursanzeige: N/A (TradingView-Kategorie nicht gewählt)');
+        } else if (state === 'revoked') {
+          destroyWidget('SIMULIERT WIDERRUFEN (Widget zerstört, Fallback aktiv)', 'Kursanzeige: N/A (Einwilligung widerrufen)');
+        } else {
+          destroyWidget('INITIAL (keine Einwilligung, 0 Requests)', 'Kursanzeige: N/A (ohne Drittanbieter-Consent)');
+        }
+      }
+
+      if (btnReject) btnReject.addEventListener('click', function () {
+        localStorage.setItem(STORAGE_KEY, 'rejected');
+        applySimulatedState('rejected');
+      });
+      if (btnCategory) btnCategory.addEventListener('click', function () {
+        localStorage.setItem(STORAGE_KEY, 'category_other');
+        applySimulatedState('category_other');
+      });
+      if (btnGrant) btnGrant.addEventListener('click', function () {
+        localStorage.setItem(STORAGE_KEY, 'granted_tradingview');
+        applySimulatedState('granted_tradingview');
+      });
+      if (btnRevoke) btnRevoke.addEventListener('click', function () {
+        localStorage.setItem(STORAGE_KEY, 'revoked');
+        applySimulatedState('revoked');
+      });
+
+      var saved = null;
+      try { saved = localStorage.getItem(STORAGE_KEY); } catch (e) {}
+      applySimulatedState(saved || 'initial');
+    })();
+  </script>
+</body>
+</html>

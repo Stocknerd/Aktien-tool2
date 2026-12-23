@@ -861,9 +861,12 @@ function setSort(col) {
 
 function sortData() {
     filteredData.sort((a, b) => {
-        let va = a[sortCol] ?? (sortAsc ? 999999 : -999999);
-        let vb = b[sortCol] ?? (sortAsc ? 999999 : -999999);
-        
+        let va = a[sortCol];
+        let vb = b[sortCol];
+        if (va == null && vb == null) return 0;
+        if (va == null) return 1;
+        if (vb == null) return -1;
+
         if (typeof va === 'string') {
             return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
         }
@@ -1000,10 +1003,15 @@ function closeDrawer() {
 
 function updateSimulation() {
     if (!currentStock) return;
-    
+    if (currentStock.div_yield == null) {
+        ui.simResTotal.textContent = "N/A (strict)";
+        ui.simResDiv.textContent = "N/A (strict)";
+        return;
+    }
+
     const once = parseFloat(ui.onceSlider.value);
     const monthly = parseFloat(ui.monthlySlider.value);
-    const divYield = (currentStock.div_yield || 0) / 100.0;
+    const divYield = currentStock.div_yield / 100.0;
     
     // Mock simulation: assume 7% annual share price growth and payout reinvestment
     const growthRate = 0.07;
