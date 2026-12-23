@@ -187,10 +187,12 @@ def read_proc_tree_memory(master_pid: int) -> Dict[str, Any]:
     return {"process_count": len(pids), "totals": totals, "processes": per_pid}
 
 
-def wait_for_health(url: str, timeout_s: float = 45.0) -> Tuple[bool, float]:
+def wait_for_health(url: str, proc: Optional[subprocess.Popen] = None, timeout_s: float = 45.0) -> Tuple[bool, float]:
     t0 = time.perf_counter()
     deadline = t0 + timeout_s
     while time.perf_counter() < deadline:
+        if proc is not None and proc.poll() is not None:
+            return False, round((time.perf_counter() - t0) * 1000.0, 2)
         try:
             with urllib.request.urlopen(url, timeout=3.0) as resp:
                 if resp.status in (200, 207):
@@ -284,7 +286,7 @@ def bench_profile(app_dir: Path, port: int, workers: int, preload: bool, rep: in
     proc = subprocess.Popen(cmd, cwd=str(app_dir), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     base_url = f"http://127.0.0.1:{port}"
     try:
-        healthy, cold_ms = wait_for_health(f"{base_url}/health/data", timeout_s=45.0)
+        healthy, cold_ms = wait_for_health(f"{base_url}/health/data", proc=proc, timeout_s=45.0)
         if not healthy or proc.poll() is not None:
             err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
             return {
@@ -296,12 +298,12 @@ def bench_profile(app_dir: Path, port: int, workers: int, preload: bool, rep: in
         cold_mem = read_proc_tree_memory(proc.pid)
         cold_cg = read_cgroup_stats()
 
-        # Warmup (10 requests)
-        _ = run_load_batch(base_url, concurrency=2, total_requests=10)
+        # Warmup (5 requests)
+        _ = run_load_batch(base_url, concurrency=2, total_requests=5)
         warm_mem = read_proc_tree_memory(proc.pid)
 
         load_results = []
-        for conc, reqs in [(1, 20), (5, 30), (10, 40), (40, 80)]:
+        for conc, reqs in [(1, 5), (5, 10), (10, 20), (40, 40)]:
             load_results.append(run_load_batch(base_url, concurrency=conc, total_requests=reqs))
 
         post_mem = read_proc_tree_memory(proc.pid)

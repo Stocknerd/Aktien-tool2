@@ -58,6 +58,7 @@ jobs:
         MSFT,MICROSOFT CORP,Information Technology,MSFT,Microsoft Corporation,NMS,2000000.0,SP500,Technology,USD,US,Software,380.0,0.80,0.25,35.0,30.0,12.0,12.0,2.3,22.0,,0.69,0.44,0.36,2800000000000,70000000000,0.025,100000000000,0.35,0.17,,0.12,450,500,350,382.0,buy,55,2026-08-15,Quarterly,3.0,2026-12-18,Yahoo Finance,0.94,2
         CSV
         fi
+        python -c "from pathlib import Path; from PIL import Image; p = Path('static/logos/DIS.png'); p.parent.mkdir(parents=True, exist_ok=True); (not p.exists() or not p.read_bytes().startswith(b'\x89PNG')) and Image.new('RGBA', (256, 256), (16, 48, 120, 255)).save(p, format='PNG')"
 
     - name: Syntax check core & pipeline
       run: |
