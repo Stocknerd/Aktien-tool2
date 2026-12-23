@@ -51,15 +51,14 @@ jobs:
 
     - name: Ensure canonical test CSV exists
       run: |
-        if [ ! -f stock_data.csv ]; then
-          cat <<'CSV' > stock_data.csv
+        cat <<'CSV' > stock_data.csv
         Symbol,Security,GICS Sector,valid_yahoo_ticker,resolved_name,resolved_exchange,resolved_score,SourceIndex,Sektor,Währung,Region,Branche,Vortagesschlusskurs,Dividendenrendite,Ausschüttungsquote,KGV,Forward PE,KBV,KUV,PEG-Ratio,EV/EBITDA,EBIT,Bruttomarge,Operative Marge,Nettomarge,Marktkapitalisierung,Free Cashflow,Free Cashflow Yield,Operativer Cashflow,Eigenkapitalrendite,Return on Assets,ROIC,Umsatzwachstum 3J (erwartet),Analyst Mean Target,Analyst High Target,Analyst Low Target,Current Price,Recommendation Key,Number of Analysts,Ex-Dividenden-Datum,Dividenden-Frequenz,Dividenden-Betrag,Abfragedatum,Datenquelle,Datenqualität,Fehlende_Kennzahlen
         AAPL,APPLE INC,Information Technology,AAPL,Apple Inc.,NMS,2569100.0,SP500,Technology,USD,US,Consumer Electronics,220.0,0.50,0.15,32.0,27.0,42.0,8.5,2.1,24.0,,0.47,0.35,0.28,3700000000000,100000000000,0.027,135000000000,1.52,0.24,,0.15,290,350,205,221.0,buy,41,2026-08-10,Quarterly,1.08,2026-12-18,Yahoo Finance,0.94,2
         MSFT,MICROSOFT CORP,Information Technology,MSFT,Microsoft Corporation,NMS,2000000.0,SP500,Technology,USD,US,Software,380.0,0.80,0.25,35.0,30.0,12.0,12.0,2.3,22.0,,0.69,0.44,0.36,2800000000000,70000000000,0.025,100000000000,0.35,0.17,,0.12,450,500,350,382.0,buy,55,2026-08-15,Quarterly,3.0,2026-12-18,Yahoo Finance,0.94,2
         ROG,Rogers Corporation,Information Technology,ROG,Rogers Corporation,NYQ,1500000.0,SP500,Technology,USD,US,Electronic Components,105.0,0.00,0.00,22.0,19.0,2.1,2.0,1.5,12.0,,0.35,0.12,0.09,1950000000,120000000,0.06,180000000,0.10,0.07,,0.08,125,140,105,106.0,buy,4,,,0.0,2026-12-18,Yahoo Finance,0.92,2
         CSV
-        fi
         python -c "from pathlib import Path; from PIL import Image; p = Path('static/logos/DIS.png'); p.parent.mkdir(parents=True, exist_ok=True); (not p.exists() or not p.read_bytes().startswith(b'\x89PNG')) and Image.new('RGBA', (256, 256), (16, 48, 120, 255)).save(p, format='PNG')"
+        python -c "from pathlib import Path; r = Path('static/logos/ROG.png'); r.exists() and not r.read_bytes().startswith(b'\x89PNG') and r.unlink()"
 
     - name: Syntax check core & pipeline
       run: |
