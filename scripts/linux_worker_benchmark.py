@@ -353,15 +353,13 @@ def main() -> int:
     budget_label = os.environ.get("BENCH_BUDGET_LABEL", "unknown")
     work_dir = Path(tempfile.mkdtemp(prefix="at2_bench_"))
     try:
-        # Copy code into isolated /tmp work_dir so repo stock_data.csv is never touched
-        for item in ("app.py", "core.py", "ops_middleware.py", "src", "templates", "static", "data"):
+        # Copy all root .py modules and asset dirs into isolated /tmp work_dir so repo stock_data.csv is never touched
+        for py_f in repo_root.glob("*.py"):
+            shutil.copy2(py_f, work_dir / py_f.name)
+        for item in ("src", "templates", "static", "data"):
             src_p = repo_root / item
             if src_p.exists():
-                dst_p = work_dir / item
-                if src_p.is_dir():
-                    shutil.copytree(src_p, dst_p)
-                else:
-                    shutil.copy2(src_p, dst_p)
+                shutil.copytree(src_p, work_dir / item)
         csv_sha = generate_synthetic_csv(work_dir / "stock_data.csv")
 
         separate_update = run_synthetic_update_job(work_dir)
@@ -373,12 +371,14 @@ def main() -> int:
                     port += 1
                     profiles.append(bench_profile(work_dir, port, workers, preload, rep))
 
+        ok_count = sum(1 for p in profiles if p.get("status") == "OK")
         result = {
             "budget_label": budget_label,
             "synthetic_rows": TOTAL_ROWS,
             "synthetic_active_rows": ACTIVE_ROWS,
             "synthetic_special_rows": SPECIAL_ROWS,
             "synthetic_csv_sha256": csv_sha,
+            "ok_profiles": ok_count,
             "separate_update_job": separate_update,
             "profiles": profiles,
         }
@@ -387,7 +387,7 @@ def main() -> int:
         print("<<<BENCHMARK_JSON_START>>>")
         print(json.dumps(result, indent=2))
         print("<<<BENCHMARK_JSON_END>>>")
-        return 0
+        return 0 if ok_count > 0 else 1
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
